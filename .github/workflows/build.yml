@@ -1,0 +1,43 @@
+name: Build and publish Grocy
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+concurrency: grocy-publish
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build --pull -t candidate .
+      - name: Check fresh installation and restart
+        run: bash test.sh
+      - name: Check migration if legacy image is available
+        run: |
+          old=lscr.io/linuxserver/grocy:v4.7.1-ls354
+          if docker pull "$old"; then
+            bash test.sh "$old"
+          else
+            echo "::warning::Legacy image unavailable, migration untested"
+          fi
+      - name: Publish tested build
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(docker run --rm --entrypoint php candidate -r 'echo json_decode(file_get_contents("version.json"))->Version;')
+          [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=ghcr.io/silverrick88/grocy
+          for tag in "v${version#v}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "v${version#v}" latest; do
+            docker tag candidate "$image:$tag"
+            docker push "$image:$tag"
+          done
