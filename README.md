@@ -1,6 +1,8 @@
 # Grocy for Docker
 
-Unofficial amd64 image using Debian Trixie, Apache and PHP 8.5. Builds use the [Grocy release archive](https://releases.grocy.info/latest) and refresh Debian packages daily at 18:17 UTC. Check [Actions](../../actions) for test results and any skipped migration test. Tags include latest, vX.Y.Z and vX.Y.Z-runID-attempt.
+Unofficial amd64 image using Debian Trixie, Apache and PHP 8.5. Builds use the [Grocy release archive](https://releases.grocy.info/latest) and check its version daily at 18:17 UTC (04:17 Brisbane). A newer stable version, the first successful check each Brisbane calendar week, or changes to Docker inputs trigger a rebuild with fresh Debian packages. Manual runs have a force option. Unchanged checks leave latest alone.
+
+After publishing, a separate job commits the version, week and build ID to .github/published.json on main. This provides a history of successful builds and keeps the repository active. If that push fails, check Actions and branch permissions. The next scheduled check retries any outstanding version or weekly refresh. Check [Actions](../../actions) for test results and any skipped migration test. Tags include latest, vX.Y.Z and vX.Y.Z-runID-attempt.
 
 ## Try it locally
 

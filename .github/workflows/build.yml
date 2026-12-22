@@ -5,12 +5,47 @@ on:
   schedule:
     - cron: '17 18 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if current
+        type: boolean
+        default: false
 concurrency: grocy-publish
 permissions:
   contents: read
-  packages: write
 jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      week: ${{ steps.plan.outputs.week }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          MANUAL: ${{ inputs.force }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          curl -fsSL --retry 3 https://releases.grocy.info/latest -o /tmp/grocy.zip
+          version=$(unzip -p /tmp/grocy.zip version.json | jq -er .Version)
+          week=$(TZ=Australia/Brisbane date +%G-W%V)
+          force=$MANUAL
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git diff --quiet "$BEFORE" HEAD -- Dockerfile start.sh .dockerignore || force=true
+          fi
+          bash .github/plan.sh "$version" "$week" "$force" | tee -a "$GITHUB_OUTPUT"
   publish:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -35,9 +70,28 @@ jobs:
         run: |
           version=$(docker run --rm --entrypoint php candidate -r 'echo json_decode(file_get_contents("version.json"))->Version;')
           [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "${version#v}" == "${{ needs.check.outputs.version }}" ]]
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           image=ghcr.io/silverrick88/grocy
           for tag in "v${version#v}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "v${version#v}" latest; do
             docker tag candidate "$image:$tag"
             docker push "$image:$tag"
           done
+  record:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Record successful release and security refresh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          WEEK: ${{ needs.check.outputs.week }}
+        run: |
+          jq -cn --arg version "$VERSION" --arg week "$WEEK" --arg run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" '{version:$version,week:$week,run:$run}' > .github/published.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/published.json
+          git commit -m "Record Grocy $VERSION build for $WEEK"
+          git push origin HEAD:main
